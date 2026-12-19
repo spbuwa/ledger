@@ -115,9 +115,12 @@ nav .add span{width:54px;height:54px;background:var(--red);color:#fff;display:gr
 .amt{font-size:34px!important;font-weight:800;font-stretch:112%;min-height:60px!important}
 .jl{display:grid;grid-template-columns:minmax(0,1fr) 96px 96px 40px;gap:6px;margin:6px 0;align-items:center}
 .jh{font-size:13px;color:var(--mute);margin-top:12px}
-@media(max-width:520px){.jl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;padding-bottom:8px;border-bottom:1px solid var(--line)}.jl .accp{grid-column:1/-1}.jh{display:none}}
-.accq{min-height:40px!important;font-size:15px!important;margin-bottom:4px;border-style:dashed!important}.accq.none{border-color:var(--red)!important}
-.f>label>span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}.accp{display:flex;flex-direction:column}
+@media(max-width:520px){.jl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;padding-bottom:8px;border-bottom:1px solid var(--line)}.jl .cb{grid-column:1/-1}.jh{display:none}}
+.cb{position:relative}.f>label>span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.cbl{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--bg);border:2px solid var(--ink);border-top:0;max-height:min(320px,45vh);overflow:auto;box-shadow:0 10px 24px rgba(0,0,0,.2)}
+.cbo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;min-height:46px;cursor:pointer;border-bottom:1px solid var(--line)}
+.cbo:last-child{border-bottom:0}.cbo small{color:var(--mute);font-size:12px;white-space:nowrap}.cbo.hi{background:var(--soft)}.cbo b{color:var(--redink);font-weight:800}
+.cbn{padding:12px;color:var(--mute)}.cbi.bad{border-color:var(--red)}
 .x{border:0;background:none;font-size:26px;min-height:44px;min-width:40px;cursor:pointer;color:var(--mute)}
 .tot{display:flex;justify-content:space-between;font-weight:800;font-variant-numeric:tabular-nums;padding:10px 0;border-top:2px solid var(--ink);margin-top:10px}
 #s_hint{min-height:20px}
@@ -339,7 +342,7 @@ let D=null;
 const sh=$('#sheet');
 const blank=m=>({mode:m||'x',id:null,date:today(),memo:'',amt:'',a1:'',a2:'',lines:[{a:'',dr:'',cr:''},{a:'',dr:'',cr:''}]});
 function showSheet(on){sh.classList.toggle('on',on);$('#shade').classList.toggle('on',on);sh.setAttribute('aria-hidden',on?'false':'true')}
-function openSheet(m,t){
+function openSheet(m,t){USE=null;
   if(!S.ready)return;
   if(!Object.keys(S.accs).length){toast('Create some accounts first');go('accounts');return}
   D=t?{mode:'j',id:t.id,date:t.date,memo:t.memo||'',amt:'',a1:'',a2:'',lines:t.lines.map(l=>({a:l.a,dr:toStr(l.dr),cr:toStr(l.cr)}))}:blank(m);
@@ -347,15 +350,27 @@ function openSheet(m,t){
   if(!t)setTimeout(()=>{const a=$('#s_amt');if(a)a.focus()},230);
 }
 function closeSheet(){D=null;showSheet(false)}
+let USE=null;
+const cbField=(id,attrs,sel,ph)=>`<div class="cb"><input id="${id}" class="cbi" ${attrs} value="${esc(sel&&S.accs[sel]?S.accs[sel].name:'')}" placeholder="${ph}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" role="combobox" aria-autocomplete="list" aria-expanded="false"><div class="cbl" role="listbox" hidden></div></div>`;
+function cbMatches(q,types){q=q.trim().toLowerCase();const words=q.split(/\s+/).filter(Boolean);if(!USE){USE={};for(const t of Object.values(S.txns))for(const l of t.lines)USE[l.a]=(USE[l.a]||0)+1}
+  const sc=a=>{const n=a.name.toLowerCase();if(!words.length)return types.includes(a.type)?1:9;if(!words.every(w=>n.includes(w)))return 9;if(n.startsWith(q))return 0;const ws=n.split(/[^a-z0-9]+/);return words.every(w=>ws.some(x=>x.startsWith(w)))?1:2};
+  return Object.values(S.accs).filter(a=>!a.arch).map(a=>[a,sc(a)]).filter(x=>x[1]<9).sort((x,y)=>x[1]-y[1]||(types.includes(y[0].type)-types.includes(x[0].type))||((USE[y[0].id]||0)-(USE[x[0].id]||0))||x[0].name.localeCompare(y[0].name)).slice(0,8).map(x=>x[0])}
+const cbHl=(name,q)=>{let h=esc(name);for(const w of q.trim().split(/\s+/).filter(Boolean)){const re=new RegExp('('+esc(w).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','i');h=h.replace(re,'<b>$1</b>')}return h};
+function cbSet(inp,id){if(inp.dataset.ak)D[inp.dataset.ak]=id;else D.lines[+inp.dataset.cl].a=id;inp.classList.toggle('bad',!!inp.value.trim()&&!id);upd()}
+function cbShow(inp){const box=inp.nextElementSibling,list=cbMatches(inp.value,inp.dataset.ty);inp._list=list;inp._hi=list.length?0:-1;
+  box.innerHTML=list.length?list.map((a,i)=>`<div class="cbo${i===0?' hi':''}" role="option" data-id="${esc(a.id)}"><span>${cbHl(a.name,inp.value)}</span><small>${TY[a.type]}</small></div>`).join(''):'<div class="cbn">No matching account</div>';box.hidden=false;inp.setAttribute('aria-expanded','true')}
+function cbHide(inp){inp.nextElementSibling.hidden=true;inp.setAttribute('aria-expanded','false')}
+function cbPick(inp,id){const a=S.accs[id];if(!a)return;inp.value=a.name;cbSet(inp,id);cbHide(inp)}
+function cbExact(v){v=v.trim().toLowerCase();const m=Object.values(S.accs).filter(a=>!a.arch&&a.name.toLowerCase()===v);return m.length===1?m[0].id:''}
 function accOpts(types,sel,q){q=(q||'').trim().toLowerCase();const order=[...types].concat(Object.keys(TY).filter(t=>!types.includes(t)));return order.map(ty=>{const as=accsOf(ty).filter(a=>(!a.arch||a.id===sel)&&(!q||a.id===sel||a.name.toLowerCase().includes(q)));return as.length?`<optgroup label="${TY[ty]}">${as.map(a=>`<option value="${esc(a.id)}"${a.id===sel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}
 function drawSheet(){
   const m=MODES[D.mode];
   let h=`<div class="sh-top"><h2>${D.id?'Edit entry':'New entry'}</h2><button class="x" data-sact="close" aria-label="Close">×</button></div>`;
   if(!D.id)h+=`<div class="seg" role="group" aria-label="Entry type">${Object.entries(MODES).map(([k,v])=>`<button data-m="${k}" aria-pressed="${D.mode===k}">${v.t}</button>`).join('')}</div>`;
   if(D.mode!=='j'){
-    h+=`<label class="f"><span>Amount (₹)</span><input class="amt" id="s_amt" data-k="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(D.amt)}"></label>`+m.f.map(([k,l,ty])=>`<div class="f"><label for="s_${k}"><span>${l}</span></label><input type="search" class="accq" data-for="s_${k}" data-ty="${ty}" placeholder="Search accounts…" aria-label="Search ${l}" autocomplete="off"><select id="s_${k}" data-k="${k}"><option value="">Choose…</option>${accOpts(ty,D[k])}</select></div>`).join('');
+    h+=`<label class="f"><span>Amount (₹)</span><input class="amt" id="s_amt" data-k="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(D.amt)}"></label>`+m.f.map(([k,l,ty])=>`<div class="f"><label for="s_${k}"><span>${l}</span></label>${cbField('s_'+k,'data-ak="'+k+'" data-ty="'+ty+'"',D[k],'Type to find an account')}</div>`).join('');
   }else{
-    h+=`<div class="jl jh"><span>Account</span><span>Debit</span><span>Credit</span><span></span></div>`+D.lines.map((l,i)=>`<div class="jl"><div class="accp"><input type="search" class="accq" data-for="s_la${i}" data-ty="ALEIX" placeholder="Search accounts…" aria-label="Search account, line ${i+1}" autocomplete="off"><select id="s_la${i}" data-l="${i}" data-f="a" aria-label="Account, line ${i+1}"><option value="">Account…</option>${accOpts('ALEIX',l.a)}</select></div><input id="s_ld${i}" data-l="${i}" data-f="dr" inputmode="decimal" autocomplete="off" placeholder="Debit" value="${esc(l.dr)}" aria-label="Debit, line ${i+1}"><input id="s_lc${i}" data-l="${i}" data-f="cr" inputmode="decimal" autocomplete="off" placeholder="Credit" value="${esc(l.cr)}" aria-label="Credit, line ${i+1}"><button class="x" data-sact="rml" data-i="${i}" aria-label="Remove line ${i+1}">×</button></div>`).join('')+`<button class="btn ghost" data-sact="addl">+ Add line</button><div class="tot" id="s_tot"></div>`;
+    h+=`<div class="jl jh"><span>Account</span><span>Debit</span><span>Credit</span><span></span></div>`+D.lines.map((l,i)=>`<div class="jl">${cbField('s_la'+i,'data-cl="'+i+'" data-ty="ALEIX" aria-label="Account, line '+(i+1)+'"',l.a,'Type account name')}<input id="s_ld${i}" data-l="${i}" data-f="dr" inputmode="decimal" autocomplete="off" placeholder="Debit" value="${esc(l.dr)}" aria-label="Debit, line ${i+1}"><input id="s_lc${i}" data-l="${i}" data-f="cr" inputmode="decimal" autocomplete="off" placeholder="Credit" value="${esc(l.cr)}" aria-label="Credit, line ${i+1}"><button class="x" data-sact="rml" data-i="${i}" aria-label="Remove line ${i+1}">×</button></div>`).join('')+`<button class="btn ghost" data-sact="addl">+ Add line</button><div class="tot" id="s_tot"></div>`;
   }
   h+=`<div class="pair"><label class="f"><span>Date</span><input type="date" id="s_date" data-k="date" value="${esc(D.date)}"></label><label class="f"><span>Note</span><input id="s_memo" data-k="memo" maxlength="120" autocomplete="off" placeholder="e.g. Vegetables" value="${esc(D.memo)}"></label></div>
   <p class="lab" id="s_hint"></p><div class="acts">${D.id?'<button class="btn ghost" data-sact="del">Delete</button>':''}<button class="btn pri" data-sact="save" id="s_save">Save entry</button></div>`;
@@ -372,11 +387,17 @@ function upd(){
   hint.textContent=r.err||r.lines.map(l=>(l.dr?'Debit ':'Credit ')+aname(l.a)+' '+fmt(l.dr||l.cr)).join(' · ');
   hint.classList.toggle('neg',!!r.bad);$('#s_save').disabled=!!r.err;
 }
-function filterAcc(q){const sel=document.getElementById(q.dataset.for);if(!sel)return;const cur=sel.value;sel.innerHTML=`<option value="">${q.value.trim()?'Matching accounts…':(sel.dataset.l?'Account…':'Choose…')}</option>`+accOpts(q.dataset.ty,cur,q.value);
-  const opts=[...sel.querySelectorAll('option[value]:not([value=""])')];if(q.value.trim()&&opts.length===1&&sel.value!==opts[0].value){sel.value=opts[0].value;sel.dispatchEvent(new Event('change',{bubbles:true}))}
-  q.classList.toggle('none',!!q.value.trim()&&!opts.length)}
-const onField=e=>{const t=e.target;if(!D)return;if(t.classList&&t.classList.contains('accq')){if(e.type==='input')filterAcc(t);return}if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
+const onField=e=>{const t=e.target;if(!D)return;if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
 sh.addEventListener('input',onField);sh.addEventListener('change',onField);
+sh.addEventListener('input',e=>{const t=e.target;if(!D||!t.classList.contains('cbi'))return;cbSet(t,cbExact(t.value));cbShow(t)});
+sh.addEventListener('focusin',e=>{const t=e.target;if(t.classList&&t.classList.contains('cbi')){cbShow(t);try{t.select()}catch(_){}}});
+sh.addEventListener('focusout',e=>{const t=e.target;if(t.classList&&t.classList.contains('cbi'))setTimeout(()=>{if(document.activeElement!==t&&D)cbHide(t)},120)});
+sh.addEventListener('pointerdown',e=>{const o=e.target.closest('.cbo');if(!o)return;e.preventDefault();const inp=o.closest('.cb').querySelector('.cbi');cbPick(inp,o.dataset.id)});
+sh.addEventListener('keydown',e=>{const t=e.target;if(!t.classList||!t.classList.contains('cbi'))return;const box=t.nextElementSibling,open=!box.hidden,L=t._list||[];
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!open){cbShow(t);return}if(!L.length)return;t._hi=(t._hi+(e.key==='ArrowDown'?1:L.length-1))%L.length;box.querySelectorAll('.cbo').forEach((o,i)=>o.classList.toggle('hi',i===t._hi));box.querySelectorAll('.cbo')[t._hi].scrollIntoView({block:'nearest'})}
+  else if(e.key==='Enter'){if(open&&t._hi>=0&&L[t._hi]){e.preventDefault();cbPick(t,L[t._hi].id)}}
+  else if(e.key==='Tab'){if(open&&t.value.trim()&&t._hi>=0&&L[t._hi]&&!cbExact(t.value))cbPick(t,L[t._hi].id)}
+  else if(e.key==='Escape'&&open){e.stopPropagation();cbHide(t)}});
 sh.addEventListener('click',async e=>{
   const b=e.target.closest('[data-m],[data-sact]');if(!b||!D)return;
   if(b.dataset.m){const nm=b.dataset.m;if(nm==='j'&&D.mode!=='j'&&(D.a1||D.a2||D.amt))D.lines=[{a:D.a1,dr:D.amt,cr:''},{a:D.a2,dr:'',cr:D.amt}];if(nm!=='j'&&D.mode!=='j'){D.a1='';D.a2=''}D.mode=nm;drawSheet();return}
