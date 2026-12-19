@@ -1,6 +1,6 @@
 // Keeps the app working offline. Your books are never sent anywhere:
 // they live in this device's browser storage as a SQLite database.
-const CACHE = 'ledger-v6';
+const CACHE = 'ledger-v7';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'vendor/xlsx.mini.min.js', 'vendor/archivo.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

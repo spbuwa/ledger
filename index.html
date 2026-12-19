@@ -52,8 +52,13 @@ main h2{font-size:22px;margin:26px 0 8px}
 .kb .row{min-height:44px;padding:8px 0}.kb .row:last-child{border-bottom:0}
 .tagk{display:inline-block;font-size:12px;font-weight:700;padding:1px 7px;margin-left:8px;vertical-align:2px;border:1.5px solid currentColor}.tagk.cur{color:var(--redink)}
 .row.key .r{font-weight:800}
+.row.due{cursor:default;border-left:4px solid var(--grn);padding-left:10px}.row.due.over{border-left-color:var(--red)}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) 150px 120px auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.pr label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}.pr input[type=checkbox]{width:22px;height:22px;min-height:0;margin-top:2px;flex:none;accent-color:var(--red)}
+.pr .sub{display:block}.pr .x{font-size:14px;font-weight:700}
+@media(max-width:560px){.pr{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.pr label{grid-column:1/-1}}
 .fut{background:var(--grnbg);padding-inline:8px}.fut .r,.fut .up{color:var(--grn)}.up{font-weight:700}.grp.fut{color:var(--grn);background:none;padding-inline:0}
-.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
+.r{flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
 .row.col{flex-direction:column;align-items:stretch;gap:4px}
 .rw{display:flex;justify-content:space-between;gap:12px}
 .bar{height:8px;background:var(--soft)}.bar i{display:block;height:100%;background:var(--red)}
@@ -167,6 +172,7 @@ CREATE INDEX IF NOT EXISTS idx_lines_account ON entry_lines(account_id);
 CREATE INDEX IF NOT EXISTS idx_txn_date ON transactions(date);
 CREATE VIEW IF NOT EXISTS v_ledger AS SELECT t.date,t.memo,a.name AS account,a.type_name AS account_type,l.debit_paise/100.0 AS debit,l.credit_paise/100.0 AS credit,t.id AS txn_id FROM entry_lines l JOIN transactions t ON t.id=l.txn_id JOIN accounts a ON a.id=l.account_id ORDER BY t.date,t.created_ms,l.line_no;
 CREATE VIEW IF NOT EXISTS v_trial_balance AS SELECT a.name AS account,a.type_name AS account_type,CASE WHEN SUM(l.debit_paise-l.credit_paise)>0 THEN SUM(l.debit_paise-l.credit_paise)/100.0 ELSE 0 END AS debit,CASE WHEN SUM(l.debit_paise-l.credit_paise)<0 THEN -SUM(l.debit_paise-l.credit_paise)/100.0 ELSE 0 END AS credit FROM accounts a JOIN entry_lines l ON l.account_id=a.id GROUP BY a.id HAVING SUM(l.debit_paise-l.credit_paise)<>0 ORDER BY a.type,a.name;
+CREATE TABLE IF NOT EXISTS recurring(id TEXT PRIMARY KEY,name TEXT NOT NULL,debit_id TEXT NOT NULL,credit_id TEXT NOT NULL,amount_paise INTEGER NOT NULL,day INTEGER NOT NULL,start_month TEXT,end_month TEXT,active INTEGER NOT NULL DEFAULT 1,skipped TEXT NOT NULL DEFAULT '');
 INSERT OR IGNORE INTO meta VALUES('app','personal-ledger'),('schema_version','1'),('currency','INR'),('amounts','integer paise (1 rupee = 100 paise)');`;
 let SQL=null,DB=null,idb=null;
 const idbOpen=()=>idb||(idb=new Promise((res,rej)=>{const r=indexedDB.open('personal-ledger',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
@@ -185,7 +191,27 @@ function readAll(){
   for(const a of rows('SELECT id,name,type,archived,created_ms FROM accounts'))A[a.id]={id:a.id,name:a.name,type:a.type,arch:!!a.archived,ts:a.created_ms};
   for(const t of rows('SELECT id,date,memo,created_ms FROM transactions'))T[t.id]={id:t.id,date:t.date,memo:t.memo||'',ts:t.created_ms,lines:[]};
   for(const l of rows('SELECT txn_id,account_id,debit_paise,credit_paise FROM entry_lines ORDER BY txn_id,line_no'))if(T[l.txn_id])T[l.txn_id].lines.push({a:l.account_id,dr:l.debit_paise,cr:l.credit_paise});
-  S.accs=A;S.txns=T}
+  S.accs=A;S.txns=T;S.rec={};
+  for(const r of rows('SELECT * FROM recurring'))S.rec[r.id]={id:r.id,name:r.name,dr:r.debit_id,cr:r.credit_id,amt:r.amount_paise,day:r.day,start:r.start_month||'',end:r.end_month||'',active:!!r.active,skip:String(r.skipped||'').split(',').filter(Boolean)}}
+function writeRec(r){DB.run('INSERT INTO recurring VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,debit_id=excluded.debit_id,credit_id=excluded.credit_id,amount_paise=excluded.amount_paise,day=excluded.day,start_month=excluded.start_month,end_month=excluded.end_month,active=excluded.active,skipped=excluded.skipped',[r.id,r.name,r.dr,r.cr,r.amt,r.day,r.start||null,r.end||null,r.active?1:0,(r.skip||[]).join(',')])}
+function putRecs(list){try{tx(()=>list.forEach(writeRec))}catch(e){toast('Not saved: '+e.message);return false}for(const r of list)S.rec[r.id]=r;persist();render();return true}
+function delRec(id){try{tx(()=>DB.run('DELETE FROM recurring WHERE id=?',[id]))}catch(e){toast(e.message);return}delete S.rec[id];persist();render()}
+const monthEnd=m=>{const [y,mm]=m.split('-').map(Number);return new Date(y,mm,0).getDate()};
+const addMonth=(m,k)=>{const [y,mm]=m.split('-').map(Number);const d=new Date(y,mm-1+k,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)};
+const AHEAD=7;
+function dueList(){const td=today(),lim=(()=>{const d=new Date();d.setDate(d.getDate()+AHEAD);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())})(),cm=td.slice(0,7),first=addMonth(cm,-2),out=[],seen=new Set();
+  for(const t of Object.values(S.txns)){const m=t.date.slice(0,7);if(m<first)continue;const d=t.lines.filter(l=>l.dr).map(l=>l.a),c=t.lines.filter(l=>l.cr).map(l=>l.a);for(const x of d)for(const y of c)seen.add(x+'|'+y+'|'+m)}
+  for(const r of Object.values(S.rec)){if(!r.active||!S.accs[r.dr]||!S.accs[r.cr])continue;let m=r.start&&r.start>first?r.start:first;
+    for(;m<=addMonth(cm,1);m=addMonth(m,1)){if(r.end&&m>r.end)break;const date=m+'-'+pad(Math.min(r.day,monthEnd(m)));if(date>lim)break;if(r.skip.includes(m)||seen.has(r.dr+'|'+r.cr+'|'+m))continue;out.push({r,m,date,over:date<td})}}
+  return out.sort((a,b)=>a.date.localeCompare(b.date)||a.r.name.localeCompare(b.r.name))}
+function findRepeating(){const g={},cm=today().slice(0,7),have=new Set(Object.values(S.rec).map(r=>r.dr+'|'+r.cr));
+  for(const t of Object.values(S.txns)){if(t.lines.length!==2||t.date<addMonth(cm,-11)+'-01')continue;const d=t.lines.find(l=>l.dr),c=t.lines.find(l=>l.cr);if(!d||!c||d.a===c.a)continue;(g[d.a+'|'+c.a]=g[d.a+'|'+c.a]||[]).push({date:t.date,amt:d.dr})}
+  const out=[];for(const [k,v] of Object.entries(g)){if(have.has(k))continue;const [dr,cr]=k.split('|');if(!S.accs[dr]||!S.accs[cr]||/opening/i.test(S.accs[dr].name+S.accs[cr].name))continue;
+    const months=new Set(v.map(x=>x.date.slice(0,7)));if(months.size<4||v.length/months.size>1.25)continue;
+    const ac={},dc={};for(const x of v){ac[x.amt]=(ac[x.amt]||0)+1;const dd=+x.date.slice(8);dc[dd]=(dc[dd]||0)+1}
+    const [amt,an]=Object.entries(ac).sort((a,b)=>b[1]-a[1])[0];if(an/v.length<0.5)continue;const day=+Object.entries(dc).sort((a,b)=>b[1]-a[1]||a[0]-b[0])[0][0];
+    out.push({dr,cr,amt:+amt,day,n:months.size,name:S.accs[dr].type==='X'||S.accs[dr].type==='L'||S.accs[dr].type==='A'&&S.accs[cr].type==='A'?S.accs[dr].name:S.accs[cr].name})}
+  return out.sort((a,b)=>a.day-b.day||a.name.localeCompare(b.name))}
 function writeAcc(a){DB.run('INSERT INTO accounts VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,type=excluded.type,type_name=excluded.type_name,archived=excluded.archived',[a.id,a.name,a.type,TY[a.type],a.arch?1:0,a.ts||Date.now()])}
 function writeTxn(t){DB.run('DELETE FROM entry_lines WHERE txn_id=?',[t.id]);DB.run('INSERT INTO transactions VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET date=excluded.date,memo=excluded.memo',[t.id,t.date,t.memo||'',t.ts||Date.now()]);t.lines.forEach((l,i)=>DB.run('INSERT INTO entry_lines VALUES(?,?,?,?,?)',[t.id,i+1,l.a,l.dr||0,l.cr||0]))}
 function tx(fn){fk();DB.run('BEGIN');try{fn();DB.run('COMMIT')}catch(e){try{DB.run('ROLLBACK')}catch(_){}throw e}}
@@ -252,6 +278,7 @@ function home(){
   return `<section class="hero"><div class="lab">Net worth today</div><div class="num big ${nw<0?'neg':''}">${fmt(nw)}</div>
   <div class="trio"><div><div class="lab">Income, ${mon}</div><div class="num">${fmt(inc)}</div></div><div><div class="lab">Spent, ${mon}</div><div class="num">${fmt(exp)}</div></div><div><div class="lab">Saved, ${mon}</div><div class="num ${sv<0?'neg':''}">${fmt(sv)}</div></div></div></section>
   ${stale?`<div class="note">${lb?'Last backup '+fdate(lb):'No backup yet'}. Your books live only on this device. <button class="btn ghost" data-act="backup" style="margin-top:8px;width:100%">Back up now (.sqlite)</button></div>`:''}
+  ${(()=>{const dl=dueList();return dl.length?`<h2>Fixed payments due</h2><p class="lab">Due now or in the next ${AHEAD} days. Nothing is recorded until you post it.</p>`+dl.slice(0,10).map(x=>`<div class="row due${x.over?' over':''}"><span><span>${esc(x.r.name)}</span><span class="sub">${x.over?'<b class="neg">Overdue</b> · ':''}${fdate(x.date)} · ${esc(aname(x.r.dr))} ← ${esc(aname(x.r.cr))}</span></span><span class="r">${fmt(x.r.amt)}</span></div>`).join('')+(dl.length>10?`<p class="lab">and ${dl.length-10} more</p>`:'')+`<div class="acts"><button class="btn pri" data-act="postdue">Post due payments (${dl.length})</button></div>`:''})()}
   ${keyBlocks(n)}
   ${['A','L'].map(ty=>grp(ty,n)).join('')}
   ${upAll.length?`<h2>Upcoming</h2><p class="lab">${upAll.length} entr${upAll.length===1?'y':'ies'} dated after today. They are not in any balance until their date.</p>`+upc.map(txRow).join('')+(upAll.length>upc.length?'<div class="acts"><button class="btn ghost" data-go="journal">See all in Journal</button></div>':''):''}
@@ -274,6 +301,8 @@ function accounts(){const n=nets(due),has=Object.keys(S.accs).length,lb=meta('la
   <h2>New account</h2><div class="pair"><input id="na" placeholder="Account name" maxlength="60" aria-label="Account name"><select id="nt" aria-label="Account type">${Object.entries(TY).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
   <div class="acts"><button class="btn pri" data-act="addacc">Add account</button></div>
   <p class="lab">Assets: what you own (bank, cash, FDs). Liabilities: what you owe (cards, loans). Income and Expenses: money in and out. Equity: opening balances.</p>
+  <h2>Fixed payments</h2>${(()=>{const rs=Object.values(S.rec).sort((a,b)=>a.day-b.day||a.name.localeCompare(b.name));return rs.length?`<p class="lab">${rs.length} fixed payment${rs.length>1?'s':''}. They show on Home when due; tap one to change it.</p>`+rs.map(r=>`<button class="row" data-rec="${esc(r.id)}"><span><span>${esc(r.name)}${r.active?'':' <span class="sub">Paused</span>'}</span><span class="sub">Every month on the ${r.day}${[,'st','nd','rd'][r.day%10]&&![11,12,13].includes(r.day)?[,'st','nd','rd'][r.day%10]:'th'}${r.end?' until '+mlabel(r.end):''} · ${esc(aname(r.dr))} ← ${esc(aname(r.cr))}</span></span><span class="r">${fmt(r.amt)}</span></button>`).join(''):'<p class="lab">None yet. Find them in your books, or add them one by one.</p>'})()}
+  <div class="acts"><button class="btn pri" data-act="findrec">Find repeating payments in my books</button><button class="btn" data-act="addrec">Add fixed payment</button></div>
   <h2>Database</h2><p class="lab">Your books are a SQLite database stored only in this app on this device. ${lb?'Last backup: '+fdate(lb)+'.':'No backup yet.'} Keep a backup in Google Drive or Files: if the app or browser data is cleared, the books go with it.</p>
   <div class="acts"><button class="btn pri" data-act="backup">Back up as Ledger.sqlite</button><label class="btn" tabindex="0" id="rfl">Restore from file<input type="file" id="rf" hidden></label></div>
   <div class="acts"><button class="btn ghost" data-act="backupdated">Save a dated copy (for safekeeping)</button></div>
@@ -363,7 +392,31 @@ function cbHide(inp){inp.nextElementSibling.hidden=true;inp.setAttribute('aria-e
 function cbPick(inp,id){const a=S.accs[id];if(!a)return;inp.value=a.name;cbSet(inp,id);cbHide(inp)}
 function cbExact(v){v=v.trim().toLowerCase();const m=Object.values(S.accs).filter(a=>!a.arch&&a.name.toLowerCase()===v);return m.length===1?m[0].id:''}
 function accOpts(types,sel,q){q=(q||'').trim().toLowerCase();const order=[...types].concat(Object.keys(TY).filter(t=>!types.includes(t)));return order.map(ty=>{const as=accsOf(ty).filter(a=>(!a.arch||a.id===sel)&&(!q||a.id===sel||a.name.toLowerCase().includes(q)));return as.length?`<optgroup label="${TY[ty]}">${as.map(a=>`<option value="${esc(a.id)}"${a.id===sel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}
-function drawSheet(){
+function drawAlt(){let h='';
+  if(D.kind==='rec'){h=`<div class="sh-top"><h2>${D.id?'Fixed payment':'New fixed payment'}</h2><button class="x" data-sact="close" aria-label="Close">×</button></div>
+  <label class="f"><span>Name</span><input id="r_name" data-k="name" maxlength="60" value="${esc(D.name)}" placeholder="e.g. 301 VB rent"></label>
+  <div class="f"><label for="r_dr"><span>Paid to / spent on</span></label>${cbField('r_dr','data-ak="dr" data-ty="XALE"',D.dr,'Type to find an account')}</div>
+  <div class="f"><label for="r_cr"><span>Paid from</span></label>${cbField('r_cr','data-ak="cr" data-ty="ALIE"',D.cr,'Type to find an account')}</div>
+  <div class="pair"><label class="f"><span>Amount (₹)</span><input id="r_amt" data-k="amt" inputmode="decimal" value="${esc(D.amt)}"></label><label class="f"><span>Day of the month</span><input id="r_day" data-k="day" type="number" min="1" max="31" inputmode="numeric" value="${esc(D.day)}"></label></div>
+  <div class="pair"><label class="f"><span>From month</span><input id="r_start" data-k="start" type="month" value="${esc(D.start)}"></label><label class="f"><span>Until month (optional)</span><input id="r_end" data-k="end" type="month" value="${esc(D.end)}"></label></div>
+  <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="r_act" data-kc="active" ${D.active?'checked':''} style="width:22px;height:22px;min-height:0;accent-color:var(--red)"><span style="margin:0">Active (uncheck to pause)</span></label>
+  <p class="lab" id="s_hint"></p><div class="acts">${D.id?'<button class="btn ghost" data-sact="rdel">Delete</button>':''}<button class="btn pri" data-sact="rsave" id="s_save">Save</button></div>`}
+  else if(D.kind==='post'){const on=D.items.filter(x=>x.on);h=`<div class="sh-top"><h2>Post due payments</h2><button class="x" data-sact="close" aria-label="Close">×</button></div><p class="lab">Untick anything not paid yet, or change this month's date or amount. <b>Skip</b> hides a payment for this month.</p>`+
+    (D.items.length?D.items.map((x,i)=>{const r=S.rec[x.id];return `<div class="pr"><label><input type="checkbox" data-pi="${i}" data-pf="on" ${x.on?'checked':''}><span>${esc(r.name)}<span class="sub">${esc(aname(r.dr))} ← ${esc(aname(r.cr))}</span></span></label><input type="date" data-pi="${i}" data-pf="date" value="${esc(x.date)}" aria-label="Date"><input data-pi="${i}" data-pf="amt" inputmode="decimal" value="${esc(x.amt)}" aria-label="Amount"><button class="x" data-sact="pskip" data-i="${i}">Skip</button></div>`}).join(''):'<p>Nothing left to post.</p>')+
+    `<div class="tot" id="p_tot"></div><p class="lab" id="s_hint"></p><div class="acts"><button class="btn pri" data-sact="ppost" id="s_save">Post ticked</button></div>`}
+  else if(D.kind==='find'){h=`<div class="sh-top"><h2>Repeating payments found</h2><button class="x" data-sact="close" aria-label="Close">×</button></div><p class="lab">These appeared in at least 4 of the last 12 months with mostly the same amount. Tick the ones that are fixed every month; you can change any of them later.</p>`+
+    (D.items.length?D.items.map((x,i)=>`<div class="pr"><label style="grid-column:1/-1"><input type="checkbox" data-fi="${i}" ${x.on?'checked':''}><span>${esc(x.name)} · <b>${fmt(x.amt)}</b> on the ${x.day}<span class="sub">${esc(aname(x.dr))} ← ${esc(aname(x.cr))} · seen in ${x.n} months</span></span></label></div>`).join(''):'<p>No new repeating payments found.</p>')+
+    `<p class="lab" id="s_hint"></p><div class="acts"><button class="btn pri" data-sact="fadd" id="s_save">Add ticked to fixed payments</button></div>`}
+  sh.innerHTML=h;altUpd()}
+function altUpd(){const hint=$('#s_hint'),sv=$('#s_save');if(!hint||!sv)return;let err='';
+  if(D.kind==='rec'){const a=parse(D.amt),d=+D.day;err=!D.name.trim()?'Enter a name':!D.dr||!D.cr?'Choose both accounts':D.dr===D.cr?'Pick two different accounts':isNaN(a)||!a?'Enter the amount':!(d>=1&&d<=31)?'Day must be 1 to 31':D.end&&D.start&&D.end<D.start?'Until month is before From month':'';if(!err)hint.textContent='Every month on day '+d+': Debit '+aname(D.dr)+', Credit '+aname(D.cr)+' '+fmt(a)}
+  else if(D.kind==='post'){let n=0,tot=0;for(const x of D.items){if(!x.on)continue;const a=parse(x.amt);if(isNaN(a)||!a){err='Check the amount for '+S.rec[x.id].name;break}if(!DATE.test(x.date)){err='Check the date for '+S.rec[x.id].name;break}n++;tot+=a}if(!err&&!n)err='Tick at least one payment';const pt=$('#p_tot');if(pt)pt.innerHTML=`<span>${n} ticked</span><span>${fmt(tot)}</span>`;if(!err)hint.textContent=n+' entr'+(n===1?'y':'ies')+' will be recorded'}
+  else if(D.kind==='find'){const n=D.items.filter(x=>x.on).length;err=n?'':'Tick at least one';if(!err)hint.textContent=n+' will be added'}
+  hint.classList.toggle('neg',!!err);if(err)hint.textContent=err;sv.disabled=!!err}
+function openRec(id){const r=id&&S.rec[id];D=r?{kind:'rec',id:r.id,name:r.name,dr:r.dr,cr:r.cr,amt:toStr(r.amt),day:String(r.day),start:r.start,end:r.end,active:r.active,skip:r.skip}:{kind:'rec',id:null,name:'',dr:'',cr:'',amt:'',day:'1',start:today().slice(0,7),end:'',active:true,skip:[]};USE=null;drawAlt();showSheet(true)}
+function openPost(){const dl=dueList();if(!dl.length){toast('No fixed payments due');return}D={kind:'post',items:dl.map(x=>({id:x.r.id,m:x.m,on:true,date:x.date,amt:toStr(x.r.amt)}))};drawAlt();showSheet(true)}
+function openFind(){const f=findRepeating();D={kind:'find',items:f.map(x=>({...x,on:true}))};drawAlt();showSheet(true)}
+function drawSheet(){if(D&&D.kind)return drawAlt();
   const m=MODES[D.mode];
   let h=`<div class="sh-top"><h2>${D.id?'Edit entry':'New entry'}</h2><button class="x" data-sact="close" aria-label="Close">×</button></div>`;
   if(!D.id)h+=`<div class="seg" role="group" aria-label="Entry type">${Object.entries(MODES).map(([k,v])=>`<button data-m="${k}" aria-pressed="${D.mode===k}">${v.t}</button>`).join('')}</div>`;
@@ -381,13 +434,13 @@ function build(){
   const ls=[];for(const l of D.lines){const dr=parse(l.dr),cr=parse(l.cr);if(isNaN(dr)||isNaN(cr))return{err:'Check the amounts'};if(!l.a&&!dr&&!cr)continue;if(!l.a)return{err:'Choose an account on every line'};if(dr&&cr)return{err:'A line takes a debit or a credit, not both'};if(!dr&&!cr)return{err:'Every line needs an amount'};ls.push({a:l.a,dr,cr})}
   const td=ls.reduce((s,l)=>s+l.dr,0),tc=ls.reduce((s,l)=>s+l.cr,0);
   if(ls.length<2)return{err:'Add at least two lines'};if(td!==tc)return{err:'Debits and credits differ by '+fmt(Math.abs(td-tc)),bad:1};return{lines:ls}}
-function upd(){
+function upd(){if(D&&D.kind)return altUpd();
   const r=build(),hint=$('#s_hint');
   if(D.mode==='j'){let td=0,tc=0;for(const l of D.lines){td+=parse(l.dr)||0;tc+=parse(l.cr)||0}$('#s_tot').innerHTML=`<span>Debits ${fmt(td)}</span><span>Credits ${fmt(tc)}</span>`}
   hint.textContent=r.err||r.lines.map(l=>(l.dr?'Debit ':'Credit ')+aname(l.a)+' '+fmt(l.dr||l.cr)).join(' · ');
   hint.classList.toggle('neg',!!r.bad);$('#s_save').disabled=!!r.err;
 }
-const onField=e=>{const t=e.target;if(!D)return;if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
+const onField=e=>{const t=e.target;if(!D)return;if(D.kind){if(t.dataset.kc)D[t.dataset.kc]=t.checked;else if(t.dataset.pi)D.items[+t.dataset.pi][t.dataset.pf]=t.type==='checkbox'?t.checked:t.value;else if(t.dataset.fi)D.items[+t.dataset.fi].on=t.checked;else if(t.dataset.k)D[t.dataset.k]=t.value;altUpd();return}if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
 sh.addEventListener('input',onField);sh.addEventListener('change',onField);
 sh.addEventListener('input',e=>{const t=e.target;if(!D||!t.classList.contains('cbi'))return;cbSet(t,cbExact(t.value));cbShow(t)});
 sh.addEventListener('focusin',e=>{const t=e.target;if(t.classList&&t.classList.contains('cbi')){cbShow(t);try{t.select()}catch(_){}}});
@@ -403,6 +456,12 @@ sh.addEventListener('click',async e=>{
   if(b.dataset.m){const nm=b.dataset.m;if(nm==='j'&&D.mode!=='j'&&(D.a1||D.a2||D.amt))D.lines=[{a:D.a1,dr:D.amt,cr:''},{a:D.a2,dr:'',cr:D.amt}];if(nm!=='j'&&D.mode!=='j'){D.a1='';D.a2=''}D.mode=nm;drawSheet();return}
   const a=b.dataset.sact;
   if(a==='close')closeSheet();
+  else if(a==='rsave'){altUpd();if($('#s_save').disabled)return;const r={id:D.id||uid(),name:D.name.trim(),dr:D.dr,cr:D.cr,amt:parse(D.amt),day:Math.round(+D.day),start:D.start||today().slice(0,7),end:D.end||'',active:!!D.active,skip:D.skip||[]};closeSheet();if(putRecs([r]))toast('Saved “'+r.name+'”')}
+  else if(a==='rdel'){const id=D.id,nm=D.name;if(await ask(`Delete the fixed payment “${nm}”? Entries already recorded stay as they are.`,'Delete')){closeSheet();delRec(id);toast('Deleted')}}
+  else if(a==='pskip'){const x=D.items[+b.dataset.i],r=S.rec[x.id];if(r){r.skip=[...r.skip.filter(m=>m>=addMonth(today().slice(0,7),-3)),x.m];putRecs([r])}D.items.splice(+b.dataset.i,1);if(!D.items.length){closeSheet();toast('Skipped')}else drawAlt()}
+  else if(a==='ppost'){altUpd();if($('#s_save').disabled)return;const ts=Date.now(),list=D.items.filter(x=>x.on).map((x,i)=>{const r=S.rec[x.id],amt=parse(x.amt);return{id:uid()+i,date:x.date,memo:r.name,lines:[{a:r.dr,dr:amt,cr:0},{a:r.cr,dr:0,cr:amt}],ts:ts+i}});
+    try{tx(()=>list.forEach(writeTxn))}catch(e){toast('Not posted: '+e.message);return}for(const t of list)S.txns[t.id]=t;persist();closeSheet();render();toast('Posted '+list.length+' entr'+(list.length===1?'y':'ies'))}
+  else if(a==='fadd'){const cm=today().slice(0,7),list=D.items.filter(x=>x.on).map((x,i)=>({id:uid()+i,name:x.name,dr:x.dr,cr:x.cr,amt:x.amt,day:x.day,start:cm,end:'',active:true,skip:[]}));closeSheet();if(putRecs(list))toast('Added '+list.length+' fixed payment'+(list.length===1?'':'s'))}
   else if(a==='addl'){D.lines.push({a:'',dr:'',cr:''});drawSheet()}
   else if(a==='rml'){const i=+b.dataset.i;if(D.lines.length>2)D.lines.splice(i,1);else D.lines[i]={a:'',dr:'',cr:''};drawSheet()}
   else if(a==='save'){const r=build();if(r.err)return;const old=D.id&&S.txns[D.id];const t={id:D.id||uid(),date:DATE.test(D.date)?D.date:today(),memo:D.memo.trim(),lines:r.lines,ts:old&&old.ts||Date.now()};closeSheet();put('t',t);toast(old?'Entry updated':'Entry saved')}
@@ -482,7 +541,8 @@ function readSqlite(bytes){const d=new SQL.Database(bytes);try{
   const accs=q('SELECT id,name,type,archived,created_ms FROM accounts').map(a=>({id:a.id,name:a.name,type:a.type,arch:!!a.archived,ts:a.created_ms}));
   const by={};for(const l of q('SELECT txn_id,account_id,debit_paise,credit_paise FROM entry_lines ORDER BY txn_id,line_no'))(by[l.txn_id]=by[l.txn_id]||[]).push({a:l.account_id,dr:l.debit_paise,cr:l.credit_paise});
   const txns=q('SELECT id,date,memo,created_ms FROM transactions').map(t=>({id:t.id,date:t.date,memo:t.memo,ts:t.created_ms,lines:by[t.id]||[]}));
-  return{accs,txns}}finally{d.close()}}
+  let rec=[],metaRows=[];try{rec=q('SELECT * FROM recurring')}catch(e){}try{metaRows=q("SELECT key,value FROM meta WHERE key IN ('home_groups','last_backup')")}catch(e){}
+  return{accs,txns,rec,metaRows}}finally{d.close()}}
 async function restoreFile(f){
   let b;try{b=new Uint8Array(await f.arrayBuffer());if(b[0]===0x50&&b[1]===0x4b)b=await unzip(b)}catch(e){toast('That file could not be read');return}
   if(new TextDecoder().decode(b.subarray(0,15))==='SQLite format 3'){
@@ -490,7 +550,7 @@ async function restoreFile(f){
     const saved={accs:S.accs,txns:S.txns};S.accs={};S.txns={};const c=clean(data);S.accs=saved.accs;S.txns=saved.txns;
     if(!c.accs.length){toast('No accounts in that file');return}
     if(!await ask(`Replace all books on this device with this backup (${c.accs.length} accounts, ${c.txns.length} entries)? Back up first if you are unsure.`,'Replace'))return;
-    try{const nd=new SQL.Database();nd.run(SCHEMA);const old=DB;DB=nd;tx(()=>{c.accs.forEach(writeAcc);c.txns.forEach(writeTxn)});old.close()}catch(e){toast('Restore failed: '+e.message);return}
+    try{const nd=new SQL.Database();nd.run(SCHEMA);const old=DB;DB=nd;tx(()=>{c.accs.forEach(writeAcc);c.txns.forEach(writeTxn);const ok=new Set(c.accs.map(a=>a.id));for(const r of data.rec||[])if(ok.has(r.debit_id)&&ok.has(r.credit_id))DB.run('INSERT OR REPLACE INTO recurring VALUES(?,?,?,?,?,?,?,?,?,?)',[r.id,r.name,r.debit_id,r.credit_id,r.amount_paise,r.day,r.start_month,r.end_month,r.active,r.skipped||'']);for(const m of data.metaRows||[])DB.run('INSERT OR REPLACE INTO meta VALUES(?,?)',[m.key,m.value])});old.close()}catch(e){toast('Restore failed: '+e.message);return}
     readAll();persist();await flush();render();toast('Backup restored');return}
   let j;try{j=JSON.parse(new TextDecoder().decode(b))}catch(e){toast('That file is not a ledger backup');return}
   const c=clean(j);if(!c.accs.length&&!c.txns.length){toast('Nothing to import in that file');return}
@@ -500,9 +560,13 @@ async function restoreFile(f){
 
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-go],[data-acc],[data-tx],[data-rep],[data-act],[data-new],[data-pre]');if(!b||sh.contains(b))return;
+  const b=e.target.closest('[data-go],[data-acc],[data-tx],[data-rep],[data-act],[data-new],[data-pre],[data-rec]');if(!b||sh.contains(b))return;
   const d=b.dataset;
   if(d.go)go(d.go);
+  else if(d.rec){openRec(d.rec)}
+  else if(d.act==='postdue'){openPost()}
+  else if(d.act==='addrec'){openRec()}
+  else if(d.act==='findrec'){openFind()}
   else if(d.acc){if(S.acc!==d.acc)S.llim=200;S.acc=d.acc;go('ledger')}
   else if(d.tx){if(S.txns[d.tx])openSheet(null,S.txns[d.tx])}
   else if(d.rep){S.rep=d.rep;render()}
