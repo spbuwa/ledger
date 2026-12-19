@@ -115,7 +115,9 @@ nav .add span{width:54px;height:54px;background:var(--red);color:#fff;display:gr
 .amt{font-size:34px!important;font-weight:800;font-stretch:112%;min-height:60px!important}
 .jl{display:grid;grid-template-columns:minmax(0,1fr) 96px 96px 40px;gap:6px;margin:6px 0;align-items:center}
 .jh{font-size:13px;color:var(--mute);margin-top:12px}
-@media(max-width:520px){.jl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;padding-bottom:8px;border-bottom:1px solid var(--line)}.jl select{grid-column:1/-1}.jh{display:none}}
+@media(max-width:520px){.jl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;padding-bottom:8px;border-bottom:1px solid var(--line)}.jl .accp{grid-column:1/-1}.jh{display:none}}
+.accq{min-height:40px!important;font-size:15px!important;margin-bottom:4px;border-style:dashed!important}.accq.none{border-color:var(--red)!important}
+.f>label>span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}.accp{display:flex;flex-direction:column}
 .x{border:0;background:none;font-size:26px;min-height:44px;min-width:40px;cursor:pointer;color:var(--mute)}
 .tot{display:flex;justify-content:space-between;font-weight:800;font-variant-numeric:tabular-nums;padding:10px 0;border-top:2px solid var(--ink);margin-top:10px}
 #s_hint{min-height:20px}
@@ -345,15 +347,15 @@ function openSheet(m,t){
   if(!t)setTimeout(()=>{const a=$('#s_amt');if(a)a.focus()},230);
 }
 function closeSheet(){D=null;showSheet(false)}
-function accOpts(types,sel){return Object.keys(TY).filter(ty=>types.includes(ty)).map(ty=>{const as=accsOf(ty).filter(a=>!a.arch||a.id===sel);return as.length?`<optgroup label="${TY[ty]}">${as.map(a=>`<option value="${esc(a.id)}"${a.id===sel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}
+function accOpts(types,sel,q){q=(q||'').trim().toLowerCase();const order=[...types].concat(Object.keys(TY).filter(t=>!types.includes(t)));return order.map(ty=>{const as=accsOf(ty).filter(a=>(!a.arch||a.id===sel)&&(!q||a.id===sel||a.name.toLowerCase().includes(q)));return as.length?`<optgroup label="${TY[ty]}">${as.map(a=>`<option value="${esc(a.id)}"${a.id===sel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}
 function drawSheet(){
   const m=MODES[D.mode];
   let h=`<div class="sh-top"><h2>${D.id?'Edit entry':'New entry'}</h2><button class="x" data-sact="close" aria-label="Close">×</button></div>`;
   if(!D.id)h+=`<div class="seg" role="group" aria-label="Entry type">${Object.entries(MODES).map(([k,v])=>`<button data-m="${k}" aria-pressed="${D.mode===k}">${v.t}</button>`).join('')}</div>`;
   if(D.mode!=='j'){
-    h+=`<label class="f"><span>Amount (₹)</span><input class="amt" id="s_amt" data-k="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(D.amt)}"></label>`+m.f.map(([k,l,ty])=>`<label class="f"><span>${l}</span><select id="s_${k}" data-k="${k}"><option value="">Choose…</option>${accOpts(ty,D[k])}</select></label>`).join('');
+    h+=`<label class="f"><span>Amount (₹)</span><input class="amt" id="s_amt" data-k="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(D.amt)}"></label>`+m.f.map(([k,l,ty])=>`<div class="f"><label for="s_${k}"><span>${l}</span></label><input type="search" class="accq" data-for="s_${k}" data-ty="${ty}" placeholder="Search accounts…" aria-label="Search ${l}" autocomplete="off"><select id="s_${k}" data-k="${k}"><option value="">Choose…</option>${accOpts(ty,D[k])}</select></div>`).join('');
   }else{
-    h+=`<div class="jl jh"><span>Account</span><span>Debit</span><span>Credit</span><span></span></div>`+D.lines.map((l,i)=>`<div class="jl"><select id="s_la${i}" data-l="${i}" data-f="a" aria-label="Account, line ${i+1}"><option value="">Account…</option>${accOpts('ALEIX',l.a)}</select><input id="s_ld${i}" data-l="${i}" data-f="dr" inputmode="decimal" autocomplete="off" placeholder="Debit" value="${esc(l.dr)}" aria-label="Debit, line ${i+1}"><input id="s_lc${i}" data-l="${i}" data-f="cr" inputmode="decimal" autocomplete="off" placeholder="Credit" value="${esc(l.cr)}" aria-label="Credit, line ${i+1}"><button class="x" data-sact="rml" data-i="${i}" aria-label="Remove line ${i+1}">×</button></div>`).join('')+`<button class="btn ghost" data-sact="addl">+ Add line</button><div class="tot" id="s_tot"></div>`;
+    h+=`<div class="jl jh"><span>Account</span><span>Debit</span><span>Credit</span><span></span></div>`+D.lines.map((l,i)=>`<div class="jl"><div class="accp"><input type="search" class="accq" data-for="s_la${i}" data-ty="ALEIX" placeholder="Search accounts…" aria-label="Search account, line ${i+1}" autocomplete="off"><select id="s_la${i}" data-l="${i}" data-f="a" aria-label="Account, line ${i+1}"><option value="">Account…</option>${accOpts('ALEIX',l.a)}</select></div><input id="s_ld${i}" data-l="${i}" data-f="dr" inputmode="decimal" autocomplete="off" placeholder="Debit" value="${esc(l.dr)}" aria-label="Debit, line ${i+1}"><input id="s_lc${i}" data-l="${i}" data-f="cr" inputmode="decimal" autocomplete="off" placeholder="Credit" value="${esc(l.cr)}" aria-label="Credit, line ${i+1}"><button class="x" data-sact="rml" data-i="${i}" aria-label="Remove line ${i+1}">×</button></div>`).join('')+`<button class="btn ghost" data-sact="addl">+ Add line</button><div class="tot" id="s_tot"></div>`;
   }
   h+=`<div class="pair"><label class="f"><span>Date</span><input type="date" id="s_date" data-k="date" value="${esc(D.date)}"></label><label class="f"><span>Note</span><input id="s_memo" data-k="memo" maxlength="120" autocomplete="off" placeholder="e.g. Vegetables" value="${esc(D.memo)}"></label></div>
   <p class="lab" id="s_hint"></p><div class="acts">${D.id?'<button class="btn ghost" data-sact="del">Delete</button>':''}<button class="btn pri" data-sact="save" id="s_save">Save entry</button></div>`;
@@ -370,7 +372,10 @@ function upd(){
   hint.textContent=r.err||r.lines.map(l=>(l.dr?'Debit ':'Credit ')+aname(l.a)+' '+fmt(l.dr||l.cr)).join(' · ');
   hint.classList.toggle('neg',!!r.bad);$('#s_save').disabled=!!r.err;
 }
-const onField=e=>{const t=e.target;if(!D)return;if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
+function filterAcc(q){const sel=document.getElementById(q.dataset.for);if(!sel)return;const cur=sel.value;sel.innerHTML=`<option value="">${q.value.trim()?'Matching accounts…':(sel.dataset.l?'Account…':'Choose…')}</option>`+accOpts(q.dataset.ty,cur,q.value);
+  const opts=[...sel.querySelectorAll('option[value]:not([value=""])')];if(q.value.trim()&&opts.length===1&&sel.value!==opts[0].value){sel.value=opts[0].value;sel.dispatchEvent(new Event('change',{bubbles:true}))}
+  q.classList.toggle('none',!!q.value.trim()&&!opts.length)}
+const onField=e=>{const t=e.target;if(!D)return;if(t.classList&&t.classList.contains('accq')){if(e.type==='input')filterAcc(t);return}if(t.dataset.k)D[t.dataset.k]=t.value;else if(t.dataset.l)D.lines[+t.dataset.l][t.dataset.f]=t.value;else return;upd()};
 sh.addEventListener('input',onField);sh.addEventListener('change',onField);
 sh.addEventListener('click',async e=>{
   const b=e.target.closest('[data-m],[data-sact]');if(!b||!D)return;
