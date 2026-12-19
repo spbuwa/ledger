@@ -270,7 +270,9 @@ function accounts(){const n=nets(due),has=Object.keys(S.accs).length,lb=meta('la
   <div class="acts"><button class="btn pri" data-act="addacc">Add account</button></div>
   <p class="lab">Assets: what you own (bank, cash, FDs). Liabilities: what you owe (cards, loans). Income and Expenses: money in and out. Equity: opening balances.</p>
   <h2>Database</h2><p class="lab">Your books are a SQLite database stored only in this app on this device. ${lb?'Last backup: '+fdate(lb)+'.':'No backup yet.'} Keep a backup in Google Drive or Files: if the app or browser data is cleared, the books go with it.</p>
-  <div class="acts"><button class="btn pri" data-act="backup">Back up database (.sqlite)</button><label class="btn" tabindex="0" id="rfl">Restore from file<input type="file" id="rf" hidden></label></div>
+  <div class="acts"><button class="btn pri" data-act="backup">Back up as Ledger.sqlite</button><label class="btn" tabindex="0" id="rfl">Restore from file<input type="file" id="rf" hidden></label></div>
+  <div class="acts"><button class="btn ghost" data-act="backupdated">Save a dated copy (for safekeeping)</button></div>
+  <p class="lab">When saving <b>Ledger.sqlite</b> to iCloud Drive, choose <b>Replace</b> if the iPhone asks, so there is always one file to open on the PC. Save a dated copy once a month to keep a history.</p>
   <p class="lab">Restore takes a .sqlite backup from this app (it replaces the books on this device) or a backup file from the earlier Claude version (it adds to them). The database has tables <code>accounts</code>, <code>transactions</code> and <code>entry_lines</code> (amounts in paise), plus views <code>v_ledger</code> and <code>v_trial_balance</code>.</p>`}
 
 function ledger(){const a=S.accs[S.acc];if(!a){S.view='accounts';return accounts()}
@@ -397,7 +399,7 @@ async function deliver(name,blob){
   if(matchMedia('(pointer:coarse)').matches&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return true}catch(e){if(e&&e.name==='AbortError')return false}}
   const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000);toast('Saved '+name);return true}
 const stamp=()=>today();
-async function backup(){await flush();const ok=await deliver('Ledger-'+stamp()+'.sqlite',new Blob([DB.export()],{type:'application/x-sqlite3'}));fk();if(ok){meta('last_backup',today());render()}}
+async function backup(dated){await flush();const ok=await deliver(dated?'Ledger-'+stamp()+'.sqlite':'Ledger.sqlite',new Blob([DB.export()],{type:'application/x-sqlite3'}));fk();if(ok){meta('last_backup',today());render()}}
 
 /* report tables (rupees as numbers) */
 function aoaPL(){const {inc,exp,ti,te}=plData();return[['Income & spending',rangeText('pl')],[],['Section','Account','Amount (₹)','Share']].concat(inc.map(([a,v])=>['Income',a.name,rs(v),ti?Math.round(v/ti*1e4)/1e4:0]),[['Total income','',rs(ti),'']],exp.map(([a,v])=>['Expenses',a.name,rs(v),te?Math.round(v/te*1e4)/1e4:0]),[['Total expenses','',rs(te),''],[],['Saved','',rs(ti-te),ti?Math.round((ti-te)/ti*1e4)/1e4:'']])}
@@ -490,7 +492,8 @@ document.addEventListener('click',async e=>{
   else if(d.act==='jmore'){S.jlim+=200;const l=$('#jlist');if(l)l.innerHTML=jlist()}
   else if(d.act==='lmore'){S.llim+=200;render()}
   else if(d.act==='jclear'){S.jm='';S.jlim=200;render()}
-  else if(d.act==='backup')backup();
+  else if(d.act==='backup')backup(false);
+  else if(d.act==='backupdated')backup(true);
   else if(d.act==='xlsx'){b.disabled=true;try{await exportXlsx()}catch(err){toast('Could not build the workbook')}b.disabled=false}
   else if(d.act==='csv'){const aoa={pl:aoaPL,bs:aoaBS,tb:aoaTB}[S.rep]();const nm={pl:'Income-spending',bs:'Balance-sheet',tb:'Trial-balance'}[S.rep];deliver(`${nm}-${S.rep==='pl'?rangeSlug():'as-of-'+(S.to||today())}.csv`,new Blob([csvOf(aoa)],{type:'text/csv'}))}
   else if(d.act==='print'){try{AND?AND.print('Ledger - '+{pl:'Income and spending',bs:'Balance sheet',tb:'Trial balance'}[S.rep]):window.print()}catch(err){toast('Printing is not available here')}}
